@@ -1,3 +1,7 @@
-[functions.fpl]
+[functions.matchday-fpl]
 # Public football data, no login needed.
+verify_jwt = false
+
+[functions.matchday-predict]
+# Players sign in with a name and PIN, which the function checks itself.
 verify_jwt = false

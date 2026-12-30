@@ -16,10 +16,11 @@ export const LIVE_REFRESH = 30e3;
 export const IDLE_REFRESH = 5 * 60e3;
 export const FPL_REFRESH = 60e3;
 
-// The online relay's address. Filled in once it has been deployed.
-const ONLINE_RELAY = "";
+const FUNCTIONS = "https://jyyzhvyblfpovyxzsqgi.supabase.co/functions/v1/";
 const isLocal = ["localhost", "127.0.0.1"].includes(location.hostname);
-export const FPL_URL = isLocal ? "/api/fpl" : ONLINE_RELAY;
+export const FPL_URL = isLocal ? "/api/fpl" : `${FUNCTIONS}matchday-fpl`;
+export const PREDICT_URL = `${FUNCTIONS}matchday-predict`;
+export const PREDICT_LEAGUES = ["eng.1", "den.1"];
 
 // Fingerprint (SHA-256) of the shared passcode. See README to change it.
 // This keeps casual visitors out; it is not real security.

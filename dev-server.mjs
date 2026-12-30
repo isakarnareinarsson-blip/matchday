@@ -2,7 +2,7 @@
 import { createServer } from "node:http";
 import { readFile } from "node:fs/promises";
 import { extname, resolve, sep } from "node:path";
-import { getGameweek, parseGameweek } from "./supabase/functions/fpl/gameweek.js";
+import { getGameweek, parseGameweek } from "./supabase/functions/matchday-fpl/gameweek.js";
 
 const ROOT = import.meta.dirname, PORT = 4173;
 const TYPES = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml", ".webmanifest": "application/manifest+json" };

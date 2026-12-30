@@ -2,6 +2,8 @@ import { LEAGUES, FPL_LEAGUE, LIVE_REFRESH, IDLE_REFRESH, FPL_REFRESH, PASSCODE_
 import { getMatches, getMatch, getTable } from "./espn.js";
 import { getGameweek, reasonName } from "./fpl.js";
 import { findFixture, matchPlayers } from "./matching.js";
+import { esc, dayKey, fromKey, addDays, isDay, time, longDate, shortDate, crest, empty, tabs } from "./ui.js";
+import { predictPage, predictClick, predictSubmit } from "./predict.js";
 import { favourites, toggleFavourite, fingerprint, remembered, remember } from "./store.js";
 
 const $ = (sel) => document.querySelector(sel);
@@ -9,26 +11,12 @@ const view = $("#view"), sheet = $("#sheet");
 const leagueById = new Map(LEAGUES.map((l) => [l.id, l]));
 
 // ---------- helpers ----------
-const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
-const pad = (n) => String(n).padStart(2, "0");
-const dayKey = (d) => `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}`;
-const fromKey = (k) => new Date(+k.slice(0, 4), +k.slice(4, 6) - 1, +k.slice(6, 8));
-const addDays = (k, n) => { const d = fromKey(k); d.setDate(d.getDate() + n); return dayKey(d); };
-const isDay = (k) => /^\d{8}$/.test(k ?? "") && dayKey(fromKey(k)) === k;
-const time = (iso) => new Date(iso).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
-const longDate = (d) => d.toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long" });
-const shortDate = (d) => d.toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short" });
-const crest = (t, cls = "crest") => `<img class="${cls}" src="${esc(t.logo)}" alt="" loading="lazy" width="24" height="24">`;
-const empty = (title, text = "") => `<div class="empty"><strong>${esc(title)}</strong>${text ? `<p>${esc(text)}</p>` : ""}</div>`;
 const loading = `<div class="skeleton" role="status" aria-label="Loading">${"<i></i>".repeat(8)}</div>`;
 const star = (kind, id, name) => {
   const on = favourites[kind].has(id);
   return `<button class="star" data-star="${kind}" data-id="${esc(id)}" aria-pressed="${on}" aria-label="Favourite ${esc(name)}">
     <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3.5 2.6 5.4 5.9.8-4.3 4.1 1 5.9-5.2-2.8-5.2 2.8 1-5.9L3.5 9.7l5.9-.8z"/></svg></button>`;
 };
-const tabs = (items, active) => `<nav class="tabs" aria-label="Sections">${items.map(([href, label, id]) =>
-  `<a href="${href}" ${id === active ? 'aria-current="page"' : ""}>${label}</a>`).join("")}</nav>`;
-
 /** Replaces the page only if something changed, keeping keyboard focus where it was. */
 function show(html) {
   if (view.dataset.html === html) return;
@@ -205,6 +193,33 @@ function summaryHtml(m) {
 const pointsBadge = (n) => `<span class="fpl ${n >= 8 ? "great" : n <= 0 ? "low" : ""}">${n}<span class="sr"> FPL points</span></span>`;
 const gamePoints = (p, fixture) => p.games.find((g) => g.fixture === fixture.id);
 
+// Sorts a team into its formation's lines using each player's position.
+const depth = (pos) => /^(CD|LB|RB)/.test(pos) ? 0 : /^(SW|DM)/.test(pos) ? 1 : /^(CM|LM|RM)/.test(pos) ? 2 : /^AM/.test(pos) ? 3 : pos === "F" ? 5 : 4;
+const across = (pos) => /-L$/.test(pos) ? -1 : /-R$/.test(pos) || pos === "RCF" ? 1 : pos === "LCF" ? -1 : /^L/.test(pos) ? -2 : /^R/.test(pos) ? 2 : 0;
+function toLines(lineup) {
+  const starters = lineup?.players.filter((p) => p.starter) ?? [];
+  const sizes = (lineup?.formation ?? "").split("-").map(Number);
+  const keeper = starters.find((p) => p.pos === "G");
+  if (starters.length !== 11 || !keeper || sizes.reduce((a, b) => a + b, 0) !== 10) return null;
+  const outfield = starters.filter((p) => p !== keeper).sort((a, b) => depth(a.pos) - depth(b.pos));
+  const lines = sizes.map((n) => outfield.splice(0, n).sort((a, b) => across(a.pos) - across(b.pos)));
+  return [[keeper], ...lines];
+}
+
+function pitchHtml(m, fpl) {
+  const home = toLines(m.lineups.home), away = toLines(m.lineups.away);
+  if (!home || !away) return "";
+  const person = (p) => {
+    const n = (name) => p.stats.find((s) => s.name === name)?.value ?? 0, f = fpl?.players.get(p.id);
+    const goals = n("totalGoals");
+    return `<button class="spot" data-player="${esc(p.id)}"><span class="shirt">${esc(p.number)}${n("redCards") ? ICONS.red : n("yellowCards") ? ICONS.yellow : ""}${goals ? `<i class="ball">${ICONS.goal}${goals > 1 ? goals : ""}</i>` : ""}</span><span class="name">${esc(p.short.replace(/^\S+\.\s+/, ""))}</span>${f ? pointsBadge(gamePoints(f, fpl.fixture).points) : ""}</button>`;
+  };
+  const line = (players) => `<div class="line">${players.map(person).join("")}</div>`;
+  const label = (side) => `<div class="pitch-team">${crest(m[side])}<b>${esc(m[side].name)}</b><span>${esc(m.lineups[side].formation)}</span></div>`;
+  // The home team plays downwards, so its left side is on the viewer's right.
+  return `<section class="pitch-wrap" aria-label="Formations">${label("home")}<div class="pitch"><div class="half home">${home.map((l) => line([...l].reverse())).join("")}</div><div class="half away">${[...away].reverse().map(line).join("")}</div></div>${label("away")}</section>`;
+}
+
 function lineupsHtml(m, fpl) {
   if (!m.lineups.home && !m.lineups.away) return empty("No lineups yet", "Teams are usually announced about an hour before kick-off.");
   const side = (key) => {
@@ -218,9 +233,10 @@ function lineupsHtml(m, fpl) {
     };
     return `<section class="group lineup"><header>${crest(m[key])}<h2>${esc(m[key].name)}</h2><span>${esc(l.formation)}</span></header>${l.players.filter((p) => p.starter).map(row).join("")}<h3>Bench</h3>${l.players.filter((p) => !p.starter).map(row).join("")}</section>`;
   };
+  const pitch = pitchHtml(m, fpl);
   const note = m.league !== FPL_LEAGUE ? "Tap a player for match stats." : fpl?.error ? `${fpl.error}. Lineups still work.`
     : fpl?.players?.size ? "Green numbers are FPL points. Tap a player to see why. Bonus points are added after the match." : "FPL points appear once the match starts.";
-  return `<p class="hint">${esc(note)}</p><div class="lineups">${side("home")}${side("away")}</div>`;
+  return `<p class="hint">${esc(note)}</p>${pitch}<div class="lineups">${side("home")}${side("away")}</div>`;
 }
 
 function statsHtml(m) {
@@ -259,7 +275,7 @@ async function match(leagueId, id, tab, alive) {
     : `<strong><span class="${flashing(m, "home") ? "goal" : ""}">${m.home.score}</span><i>-</i><span class="${flashing(m, "away") ? "goal" : ""}">${m.away.score}</span></strong>
        ${m.home.pens != null ? `<small>${esc(m.home.pens)}-${esc(m.away.pens)} on penalties</small>` : ""}<small class="${state}">${esc(state === "live" ? label : `${label}, ${shortDate(kickoff)}`)}</small>`;
   const base = `#/match/${leagueId}/${id}`;
-  const draw = () => show(`<a class="back" href="#/league/${leagueId}/table">${esc(leagueById.get(leagueId).name)}</a>
+  const draw = () => show(`<a class="back" href="${esc(cameFrom.hash)}">${esc(cameFrom.name)}</a>
     <h1 class="sr">${esc(m.home.fullName)} against ${esc(m.away.fullName)}</h1>
     <div class="scoreboard">${team(m.home)}<div class="result">${middle}</div>${team(m.away)}</div>
     ${tabs([[base, "Summary", "summary"], [`${base}/lineups`, leagueId === FPL_LEAGUE ? "Lineups & FPL" : "Lineups", "lineups"], [`${base}/stats`, "Stats", "stats"]], tab)}
@@ -325,10 +341,35 @@ function fplSheet(id) {
 }
 
 // ---------- navigation and refreshing ----------
+// Where the back link on a match page leads: the page you came from, or the scores.
+let cameFrom = { hash: "#/", name: "Scores" };
+const scrolls = new Map();
+const isMatch = (hash) => hash.startsWith("#/match/");
+const matchPart = (hash) => hash.split("/").slice(0, 4).join("/");
+function pageName(hash) {
+  const [, page, id] = hash.split("/");
+  return page === "league" ? leagueById.get(id)?.name ?? "Leagues" : page === "fpl" ? "FPL" : page === "predict" ? "Predict" : "Scores";
+}
+let here = location.hash || "#/", scrollTarget = null;
+function moved() {
+  const from = here;
+  here = location.hash || "#/";
+  if (sheet.open) sheet.close();
+  if (isMatch(from) && isMatch(here) && matchPart(from) === matchPart(here)) return refresh(true); // only changed tab
+  if (!isMatch(from)) {
+    scrolls.set(from, scrollY);
+    if (isMatch(here)) cameFrom = { hash: from, name: pageName(from) };
+  }
+  scrollTarget = isMatch(from) ? scrolls.get(here) ?? 0 : 0; // coming back: return to the same spot
+  if (!scrollTarget) scrollTo(0, 0);
+  refresh(true);
+}
+
 let visit = 0, timer, current = null, loadedAt = 0;
 function route() {
   const [page, a, b, c] = location.hash.replace(/^#\/?/, "").split("/");
   if (page === "leagues") return ["leagues", leagues];
+  if (page === "predict") return ["predict", (alive) => predictPage(a, b, alive, show)];
   if (page === "fpl") return ["fpl", (alive) => fplPage(/^\d{1,2}$/.test(a ?? "") ? Number(a) : undefined, alive)];
   if (page === "league" && leagueById.has(a)) return ["leagues", (alive) => league(a, ["fixtures", "results"].includes(b) ? b : "table", alive)];
   if (page === "match" && leagueById.has(a) && /^\d+$/.test(b ?? "")) return ["home", (alive) => match(a, b, ["lineups", "stats"].includes(c) ? c : "summary", alive)];
@@ -350,6 +391,7 @@ async function refresh(isNew = false) {
     if (!alive()) return;
     clearTimeout(timer);
     current = result;
+    if (scrollTarget) { scrollTo(0, scrollTarget); scrollTarget = null; }
     loadedAt = Date.now();
     next = result?.live ? result.every ?? LIVE_REFRESH : IDLE_REFRESH;
     $("#updated").textContent = `Updated ${time(new Date())}`;
@@ -368,12 +410,17 @@ async function refresh(isNew = false) {
 function start() {
   $("#gate").hidden = true;
   $("#app").hidden = false;
-  addEventListener("hashchange", () => { if (sheet.open) sheet.close(); scrollTo(0, 0); refresh(true); });
+  addEventListener("hashchange", moved);
   document.addEventListener("visibilitychange", () => { if (!document.hidden && Date.now() - loadedAt > 15e3) refresh(); });
   addEventListener("online", () => refresh());
+  view.addEventListener("submit", (e) => { e.preventDefault(); predictSubmit(e.target, () => refresh(true)); });
   view.addEventListener("click", (e) => {
+    // Match tabs replace each other in the history, so the browser's back button leaves the match too.
+    const tab = e.target.closest(".tabs a");
+    if (tab && isMatch(here) && !e.metaKey && !e.ctrlKey) { e.preventDefault(); location.replace(tab.hash); return; }
     const b = e.target.closest("button");
     if (!b) return;
+    if (predictClick(b, () => current?.redraw(), () => refresh(true))) return;
     if (b.dataset.star) { toggleFavourite(b.dataset.star, b.dataset.id); current?.redraw(); }
     else if (b.dataset.player) playerSheet(b.dataset.player);
     else if (b.dataset.fpl) fplSheet(Number(b.dataset.fpl));

@@ -43,11 +43,14 @@ export async function getGameweek(wanted) {
   return {
     gw,
     current,
-    teams: base.teams.map((t) => ({ id: t.id, name: t.name, short: t.short_name })),
+    teams: base.teams.map((t) => ({ id: t.id, name: t.name, short: t.short_name, code: t.code })),
     // Every fixture, so a match can be traced to the gameweek it belongs to.
     fixtures: allFixtures.map((f) => ({
       id: f.id, gw: f.event, home: f.team_h, away: f.team_a, kickoff: f.kickoff_time,
       started: f.started, finished: f.finished,
+      // Used by the prediction game.
+      code: f.code, homeScore: f.team_h_score, awayScore: f.team_a_score, minutes: f.minutes,
+      over: f.finished || f.finished_provisional, timeTbc: !!f.provisional_start_time,
     })),
     players: live.elements.flatMap((e) => {
       const p = people.get(e.id);

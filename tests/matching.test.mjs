@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { words, findFixture, matchPlayers } from "../js/matching.js";
-import { parseGameweek } from "../supabase/functions/fpl/gameweek.js";
+import { parseGameweek } from "../supabase/functions/matchday-fpl/gameweek.js";
 
 const fixture = { id: 7, gw: 3, home: 1, away: 2 };
 const player = (id, name, full, team, fx = 7) => ({ id, name, full, team, games: [{ fixture: fx, points: 2, why: [] }] });

@@ -1,0 +1,3 @@
+[functions.fpl]
+# Public football data, no login needed.
+verify_jwt = false
